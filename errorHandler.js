@@ -1,30 +1,59 @@
-// middleware/errorHandler.js
-// ─────────────────────────────────────────────────────────────
-// GLOBAL ERROR HANDLING MIDDLEWARE
-//
-// Express identifies this as an error-handling middleware because
-// it accepts FOUR parameters: (err, req, res, next).
-//
-// It must be registered LAST in server.js — after all routes —
-// so it can catch errors passed via next(err) from anywhere.
-// ─────────────────────────────────────────────────────────────
-
+/**
+ * Centralized Error Handling Middleware
+ * Must be registered LAST in Express (after all routes).
+ * Catches errors forwarded via next(error).
+ */
 const errorHandler = (err, req, res, next) => {
-  // Log the full stack trace to the server console for debugging.
-  // In production you would pipe this to a logger (e.g. Winston / Sentry).
-  console.error(`[ERROR] ${err.stack || err.message}`);
+  // Log error for server-side debugging
+  if (process.env.NODE_ENV === 'development') {
+    console.error(`[ERROR] ${err.name}: ${err.message}`);
+    console.error(err.stack);
+  } else {
+    console.error(`[ERROR] ${err.message}`);
+  }
 
-  // Determine the status code:
-  // Use the error's own statusCode if set, otherwise default to 500.
-  const statusCode = err.statusCode || 500;
+  // ── Mongoose Validation Error ──────────────────────────────────────────────
+  if (err.name === 'ValidationError') {
+    const messages = Object.values(err.errors).map((e) => e.message);
+    return res.status(400).json({
+      success: false,
+      message: 'Validation Error',
+      errors: messages,
+    });
+  }
 
-  // Send a structured JSON error response to the client.
-  // NOTE: Never leak raw stack traces to clients in production.
-  res.status(statusCode).json({
+  // ── Mongoose Duplicate Key Error (e.g., unique email) ─────────────────────
+  if (err.code === 11000) {
+    const field = Object.keys(err.keyValue)[0];
+    return res.status(409).json({
+      success: false,
+      message: `An account with this ${field} already exists.`,
+    });
+  }
+
+  // ── Mongoose CastError (invalid ObjectId) ─────────────────────────────────
+  if (err.name === 'CastError') {
+    return res.status(400).json({
+      success: false,
+      message: `Invalid value for field: ${err.path}`,
+    });
+  }
+
+  // ── Custom App Errors (with statusCode set manually) ──────────────────────
+  if (err.statusCode) {
+    return res.status(err.statusCode).json({
+      success: false,
+      message: err.message,
+    });
+  }
+
+  // ── Generic / Unhandled Errors ─────────────────────────────────────────────
+  res.status(500).json({
     success: false,
-    message: err.message || 'Internal Server Error',
-    // Only include stack trace in development for easier debugging
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
+    message:
+      process.env.NODE_ENV === 'development'
+        ? err.message
+        : 'Internal Server Error. Please try again later.',
   });
 };
 
